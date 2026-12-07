@@ -43,7 +43,7 @@ jobs:
     needs: verificar
     if: needs.verificar.outputs.executar == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@v4
 
@@ -52,7 +52,7 @@ jobs:
           python-version: "3.12"
 
       - name: Rodar o robô
-        timeout-minutes: 110
+        timeout-minutes: 140
         env:
           TZ: America/Sao_Paulo
           UFS: ${{ github.event.inputs.uf }}

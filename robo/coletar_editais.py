@@ -28,6 +28,7 @@ Saidas (pasta dados/):
 import argparse
 import os
 import sys
+import time
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -120,7 +121,15 @@ def coleta_completa(a, cfg, cls, escopo, agora, agora_iso, saida, por_uf, extras
     # dataFinal da consulta de propostas abertas e um LIMITE: traz o que encerra ate essa data.
     hoje = (agora + timedelta(days=cfg.get("janela_dias", 180))).strftime("%Y%m%d")
     print(f"Coleta COMPLETA. Propostas abertas com encerramento ate {hoje}", flush=True)
+    # As UFs com o arquivo mais antigo (ou ausente) vem primeiro: se o tempo acabar, a proxima rodada
+    # retoma de onde esta rodada parou, em vez de recomecar sempre em AC.
+    ufs = sorted(ufs, key=lambda u: ler_json(arq_uf(saida, u), {}).get("atualizado_em") or "")
+    fim = time.time() + a.tempo_max_min * 60
     for uf in ufs:
+        if time.time() > fim:
+            erros[uf] = f"adiada: orcamento de {a.tempo_max_min:g} min da coleta esgotado"[:300]
+            print(f"[{uf}] ADIADA: orcamento de tempo esgotado (ficara para a proxima rodada)", flush=True)
+            continue
         anterior = {e["id"]: e for e in ler_json(arq_uf(saida, uf), {}).get("editais", [])}
         print(f"[{uf}] coletando...", flush=True)
         try:
@@ -149,6 +158,9 @@ def coleta_completa(a, cfg, cls, escopo, agora, agora_iso, saida, por_uf, extras
                 cand.append(ed)
         por_uf[uf] = editais
         extras[uf] = cand
+        # grava a UF ja: se o job for encerrado depois, o que foi coletado nao se perde
+        gravar_json(arq_uf(saida, uf), {"uf": uf, "atualizado_em": agora_iso,
+                                         "editais": sorted(editais.values(), key=lambda e: (e.get("encerramento") or "9999"))})
         print(f"[{uf}] {len(editais)} editais ({len(brutos)} brutos, {len(cand)} candidatos por itens)", flush=True)
     return ufs
 
@@ -206,6 +218,8 @@ def main():
     ap.add_argument("--pncp-url", help="base da API de integracao (itens, arquivos, historico, resultados)")
     ap.add_argument("--pausa", type=float, default=0.4, help="segundos entre chamadas")
     ap.add_argument("--tam-pagina", type=int)
+    ap.add_argument("--tempo-max-min", type=float, default=75.0,
+                    help="orcamento de tempo da coleta completa (UFs restantes ficam para a proxima rodada)")
     ap.add_argument("--modo", choices=["auto", "completo", "incremental"], default="auto")
     ap.add_argument("--fases", default="1,2,3", help="fases ativas: 1 (itens), 2 (incremental), 3 (contratos, precos, PCA)")
     a = ap.parse_args()
