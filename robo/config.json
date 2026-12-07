@@ -2,15 +2,168 @@
   "escopo": "saude",
   "tamanho_pagina": 50,
   "categorias": {
-    "medicamentos": ["medicament", "farmac", "insulina", "vacina", "imunobiologic", "antibiotic", "quimioterap", "oncologic", "soros?\\b", "sorologi", "hemoderivad"],
-    "material_hospitalar": ["material medico", "material hospitalar", "insumos? hospitalar", "insumos? medic", "luva", "seringa", "agulha", "curativo", "gazes?\\b", "laboratori", "reagente", "odontolog", "cateter", "sondas?\\b", "epi hospitalar"],
-    "equipamentos": ["equipamentos? medic", "equipamentos? hospitalar", "ventilador pulmonar", "monitor multiparametr", "desfibrilador", "ultrassom", "ultrassonograf", "raio.?x", "tomograf", "ressonancia", "autoclave", "mobiliario hospitalar", "cama hospitalar", "macas?\\b", "eletrocardiograf"],
-    "servicos_saude": ["servicos? medic", "plantao", "plantoes", "enfermagem", "clinica", "hemodialise", "terapia renal", "exames?", "diagnostic", "home care", "oxigenio", "gases? medicinais", "ambulatorial", "cirurgi", "consultas? especializada", "fisioterapia", "saude"],
-    "transporte_sanitario": ["ambulancia", "transporte sanitario", "tratamento fora do domicilio", "samu\\b"],
-    "alimentacao_nutricao": ["nutricao enteral", "dieta enteral", "formula infantil", "alimentacao hospitalar", "suplemento nutricional"],
-    "ti_saude": ["prontuario eletronico", "gestao em saude", "telemedicina", "telessaude", "e-?sus", "sistema de regulacao"]
+    "medicamentos": [
+      "medicament",
+      "farmac",
+      "insulina",
+      "vacina",
+      "imunobiologic",
+      "antibiotic",
+      "quimioterap",
+      "oncologic",
+      "soros?\\b",
+      "sorologi",
+      "hemoderivad"
+    ],
+    "material_hospitalar": [
+      "material medico",
+      "material hospitalar",
+      "insumos? hospitalar",
+      "insumos? medic",
+      "luva",
+      "seringa",
+      "agulha",
+      "curativo",
+      "gazes?\\b",
+      "laboratori",
+      "reagente",
+      "odontolog",
+      "cateter",
+      "sondas?\\b",
+      "epi hospitalar"
+    ],
+    "equipamentos": [
+      "equipamentos? medic",
+      "equipamentos? hospitalar",
+      "ventilador pulmonar",
+      "monitor multiparametr",
+      "desfibrilador",
+      "ultrassom",
+      "ultrassonograf",
+      "raio.?x",
+      "tomograf",
+      "ressonancia",
+      "autoclave",
+      "mobiliario hospitalar",
+      "cama hospitalar",
+      "macas?\\b",
+      "eletrocardiograf"
+    ],
+    "servicos_saude": [
+      "servicos? medic",
+      "plantao",
+      "plantoes",
+      "enfermagem",
+      "clinica",
+      "hemodialise",
+      "terapia renal",
+      "exames?",
+      "diagnostic",
+      "home care",
+      "oxigenio",
+      "gases? medicinais",
+      "ambulatorial",
+      "cirurgi",
+      "consultas? especializada",
+      "fisioterapia",
+      "saude"
+    ],
+    "transporte_sanitario": [
+      "ambulancia",
+      "transporte sanitario",
+      "tratamento fora do domicilio",
+      "samu\\b"
+    ],
+    "alimentacao_nutricao": [
+      "nutricao enteral",
+      "dieta enteral",
+      "formula infantil",
+      "alimentacao hospitalar",
+      "suplemento nutricional"
+    ],
+    "ti_saude": [
+      "prontuario eletronico",
+      "gestao em saude",
+      "telemedicina",
+      "telessaude",
+      "e-?sus",
+      "sistema de regulacao"
+    ]
   },
-  "orgaos_saude": ["fundo (?:municipal|estadual|nacional) de saude", "secretaria (?:municipal |estadual )?de saude", "hospital", "maternidade", "santa casa", "unidade de pronto atendimento", "consorcio.*saude", "ses\\b", "sms\\b"],
-  "obra_termos": ["construcao", "reforma", "ampliacao", "obra", "engenharia"],
-  "obra_locais_saude": ["unidade basica", "ubs", "posto de saude", "upa", "hospital", "unidade de saude", "centro de saude", "policlinica", "maternidade"]
+  "orgaos_saude": [
+    "fundo (?:municipal|estadual|nacional) de saude",
+    "secretaria (?:municipal |estadual )?de saude",
+    "hospital",
+    "maternidade",
+    "santa casa",
+    "unidade de pronto atendimento",
+    "consorcio.*saude",
+    "ses\\b",
+    "sms\\b"
+  ],
+  "obra_termos": [
+    "construcao",
+    "reforma",
+    "ampliacao",
+    "obra",
+    "engenharia"
+  ],
+  "obra_locais_saude": [
+    "unidade basica",
+    "ubs",
+    "posto de saude",
+    "upa",
+    "hospital",
+    "unidade de saude",
+    "centro de saude",
+    "policlinica",
+    "maternidade"
+  ],
+  "objeto_generico": [
+    "registro de precos",
+    "aquisicao de (?:diversos )?(?:materiais|produtos|insumos|itens|equipamentos|generos)",
+    "material de consumo",
+    "materiais?\\b",
+    "insumos?\\b",
+    "produtos?\\b",
+    "diversos"
+  ],
+  "enriquecimento": {
+    "ativo": true,
+    "max_chamadas": 3000,
+    "tempo_max_min": 60,
+    "max_paginas_itens": 3,
+    "tam_pagina_itens": 50,
+    "max_itens_guardados": 80,
+    "max_candidatos_extra": 400,
+    "pausa": 0.25
+  },
+  "incremental": {
+    "ativo": true,
+    "completo_a_cada_dias": 7,
+    "sobreposicao_dias": 1,
+    "max_paginas_modalidade": 400
+  },
+  "contratos": {
+    "ativo": true,
+    "janela_inicial_dias": 30,
+    "max_paginas": 300,
+    "tam_pagina": 500
+  },
+  "precos": {
+    "ativo": true,
+    "janela_inicial_dias": 15,
+    "max_compras": 120,
+    "max_chamadas": 2500,
+    "max_itens_por_compra": 30,
+    "max_obs_item": 20,
+    "max_chaves_uf": 1500,
+    "retencao_dias": 540
+  },
+  "pca": {
+    "ativo": true,
+    "max_orgaos": 150,
+    "max_itens_orgao": 60,
+    "tam_pagina": 500
+  }
 }

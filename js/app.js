@@ -5,10 +5,11 @@ import {
 } from "./util.js";
 import { desenhar } from "./mapa.js";
 import { limpar, formatar, valido, buscarEmpresa, ErroCnpj } from "./cnpj.js";
-import { temasDosCnaes } from "./cnae.js";
+import { analisarCnaes, temasAtivos, aderencia, formatarCnae } from "./cnae.js";
+import * as mercado from "./mercado.js";
 
 const $ = (id) => document.getElementById(id);
-const PADRAO = { uf: "", reg: "", mun: "", q: "", mod: "", cat: "", t: "", esf: "", prazo: "", vmin: "", srp: false, novo: false, ate80: false, ord: "encerramento", m: "n" };
+const PADRAO = { uf: "", reg: "", mun: "", q: "", mod: "", cat: "", t: "", esf: "", prazo: "", vmin: "", srp: false, novo: false, ate80: false, susp: false, aba: "", ord: "encerramento", m: "n" };
 const S = { ...PADRAO, limite: 30 };
 const TODAS_UF = Object.keys(UF_NOME);
 const LIMITE_ME = 80000;
@@ -19,6 +20,7 @@ let pedidoCnpj = null;
 const dados = new Map();      // uf -> editais[]
 const carregando = new Map(); // uf -> Promise
 const mapasUF = new Map();
+const ABAS = ["", "contratos", "precos", "pca"];
 const falhas = new Set();
 let tokenMapa = 0;
 
@@ -27,7 +29,7 @@ const reduzido = matchMedia("(prefers-reduced-motion: reduce)").matches;
 /* ---------- territorio ---------- */
 const ufsAtivas = () => (S.uf ? [S.uf] : S.reg ? REGIAO[S.reg] : TODAS_UF);
 const temasSel = () => (S.t ? S.t.split(",").filter((t) => CATEGORIAS[t]) : []);
-const filtroAtivo = () => !!(S.mod || S.cat || S.t || S.esf || S.prazo || S.vmin !== "" || S.srp || S.novo || S.ate80 || S.q);
+const filtroAtivo = () => !!(S.mod || S.cat || S.t || S.esf || S.prazo || S.vmin !== "" || S.srp || S.novo || S.ate80 || S.susp || S.q);
 const nomeTerritorio = () => (S.uf ? UF_NOME[S.uf] : S.reg ? `região ${S.reg}` : "Brasil");
 
 /* ---------- carga de dados ---------- */
@@ -45,7 +47,7 @@ function carregarUF(uf) {
   const p = getJSON(`dados/uf/${uf}.json`, true)
     .then((j) => {
       dados.set(uf, (j?.editais || []).map((e) => {
-        e._b = norm([e.objeto, e.orgao, e.municipio, e.unidade, e.modalidade, e.processo, `${e.numero || ""}/${e.ano || ""}`].join(" "));
+        e._b = norm([e.objeto, e.orgao, e.municipio, e.unidade, e.modalidade, e.processo, `${e.numero || ""}/${e.ano || ""}`, e.itens_txt].join(" "));
         return e;
       }));
     })
@@ -78,6 +80,8 @@ function lerHash() {
   if (S.reg && !REGIAO[S.reg]) S.reg = "";
   if (S.uf) S.reg = "";
   if (!["n", "valor"].includes(S.m)) S.m = "n";
+  if (!ABAS.includes(S.aba)) S.aba = "";
+  if (!["encerramento", "valor", "publicado", "aderencia"].includes(S.ord)) S.ord = "encerramento";
 }
 
 function gravarHash(empilhar) {
@@ -93,7 +97,7 @@ function gravarHash(empilhar) {
 function sincronizarControles() {
   $("fReg").value = S.reg; $("fUf").value = S.uf; $("fQ").value = S.q; $("fMod").value = S.mod; $("fCat").value = S.cat;
   $("fEsf").value = S.esf; $("fPrazo").value = S.prazo; $("fVmin").value = S.vmin; $("fSrp").checked = S.srp;
-  $("fNovo").checked = S.novo; $("fOrd").value = S.ord;
+  $("fNovo").checked = S.novo; $("fSusp").checked = S.susp; $("fOrd").value = S.ord;
   document.querySelector(`input[name=metrica][value=${S.m}]`).checked = true;
 }
 
@@ -112,12 +116,15 @@ function filtrados({ semMun = false } = {}) {
     if (S.esf && e.esfera !== S.esf) return false;
     if (S.srp && !e.srp) return false;
     if (S.novo && e.visto !== hoje) return false;
+    if (e.estado === "suspensa" && !S.susp) return false;
     if (S.ate80 && !(e.valor != null && e.valor <= LIMITE_ME)) return false;
     if (vmin != null && !(e.valor != null && e.valor >= vmin)) return false;
     if (S.prazo) { const d = diasAte(e.encerramento); if (d == null || d < 0 || d > Number(S.prazo)) return false; }
     return tokens.every((t) => e._b.includes(t));
   });
+  if (empresa) for (const e of lista) e._ad = aderencia(empresa.cnaes, e.cat);
   const chave = {
+    aderencia: (a, b) => (b._ad?.pontos || 0) - (a._ad?.pontos || 0) || (a.encerramento || "9999").localeCompare(b.encerramento || "9999"),
     encerramento: (a, b) => (a.encerramento || "9999").localeCompare(b.encerramento || "9999"),
     valor: (a, b) => (b.valor ?? -1) - (a.valor ?? -1),
     publicado: (a, b) => (b.publicado || "").localeCompare(a.publicado || ""),
@@ -295,7 +302,7 @@ function trocarVisao(fn) {
 }
 
 function renderTerritorio() {
-  sincronizarControles(); renderKpis(); renderRank(); renderChips(); renderLista(); renderEmpresa();
+  sincronizarControles(); renderKpis(); renderRank(); renderChips(); renderLista(); renderEmpresa(); renderAba();
 }
 
 function escolherUF(uf) {
@@ -353,13 +360,19 @@ function cartao(e) {
   const resumo = resumirObjeto(e.objeto);
   const completo = (e.objeto || "").replace(/\s+/g, " ").trim();
   const mh = modH(e.modalidade);
-  return h("li", { class: `ed${novo ? " novo" : ""}`, style: estiloH(ESFERA_H[e.esfera]) },
+  const ad = empresa && e._ad?.casam?.length ? e._ad.casam[0] : null;
+  const alt = e.alterado_em ? data(e.alterado_em) : "";
+  return h("li", { class: `ed${novo ? " novo" : ""}${e.estado === "suspensa" ? " susp" : ""}`, style: estiloH(ESFERA_H[e.esfera]) },
     h("div", { class: "ed-top" },
       novo && h("span", { class: "tag novo" }, "Novo"),
+      e.estado === "suspensa" && h("span", { class: "tag warn" }, "Suspensa"),
+      ad && h("span", { class: "tag ader", title: `${formatarCnae(ad.codigo)} ${ad.descricao}` }, `${ad.principal ? "Atividade principal" : "Atividade secundária"} (${formatarCnae(ad.codigo)})`),
+      alt && h("span", { class: "tag" }, `Alterado em ${alt}`),
       e.esfera && h("span", { class: "tag esf" }, e.esfera),
       e.modalidade && h("span", { class: `tag mod${mh == null ? " sem" : ""}`, style: estiloH(mh) }, e.modalidade),
       e.srp && h("span", { class: "tag" }, "Registro de preços"),
       mepp && h("span", { class: "tag novo" }, "Até R$ 80 mil (ME/EPP)"),
+      e.n_itens ? h("span", { class: "tag" }, `${fmtInt.format(e.n_itens)} ${e.n_itens === 1 ? "item" : "itens"}`) : null,
       ...e.cat.filter((c) => c !== "orgao_saude").slice(0, 2).map((c) => h("span", { class: "tag" }, CATEGORIAS[c] || c))),
     h("div", { class: "contratante" },
       h("span", { class: "rot" }, "Contratante"),
@@ -368,6 +381,7 @@ function cartao(e) {
     h("div", { class: "resumo" },
       h("span", { class: "rot" }, "Resumo do objeto"),
       h("p", null, resumo || "Objeto não informado")),
+    e.itens_resumo?.length ? h("p", { class: "itens-res" }, h("b", null, "Itens: "), e.itens_resumo.slice(0, 3).join("; "), e.n_itens > 3 ? ` e mais ${e.n_itens - 3}` : "") : null,
     completo && completo.length > resumo.length + 3 && h("details", { class: "completo" }, h("summary", null, "Ver objeto completo"), h("p", null, completo)),
     h("dl", { class: "kv" },
       h("div", null, h("dt", null, "Valor estimado"), h("dd", null, valorTxt(e))),
@@ -376,6 +390,7 @@ function cartao(e) {
       h("div", null, h("dt", null, "Prazo"), h("dd", null, badgePrazo(e.encerramento)))),
     h("div", { class: "acoes" },
       h("button", { class: "btn sm", type: "button", onclick: () => abrirDetalhe(e) }, "Ver detalhes"),
+      urlSegura(e.doc_edital) && h("a", { class: "btn sec sm", href: e.doc_edital, target: "_blank", rel: "noopener noreferrer", "data-conv": "editais_abrir_pdf" }, "Edital (PDF) ↗"),
       e.link && h("a", { class: "btn sec sm", href: e.link, target: "_blank", rel: "noopener noreferrer", "data-conv": "editais_abrir_pncp" }, "Abrir no PNCP ↗")));
 }
 
@@ -387,7 +402,8 @@ function renderLista() {
   const nome = S.mun ? (resumo.ufs[S.uf]?.municipios?.[S.mun]?.nome || "município") : nomeTerritorio();
   $("tRes").textContent = `Editais: ${nome}`;
   const soma = lista.reduce((s, e) => s + (e.valor || 0), 0);
-  $("resSub").textContent = `${fmtInt.format(lista.length)} ${lista.length === 1 ? "edital" : "editais"} · valor estimado somado ${fmtBRL.format(soma)}`;
+  const nSusp = S.susp ? 0 : ufsAtivas().reduce((s, u) => s + (resumo.ufs[u]?.suspensos || 0), 0);
+  $("resSub").textContent = `${fmtInt.format(lista.length)} ${lista.length === 1 ? "edital" : "editais"} · valor estimado somado ${fmtBRL.format(soma)}` + (nSusp ? ` · ${fmtInt.format(nSusp)} suspensos ocultos` : "");
   ul.replaceChildren(...lista.slice(0, S.limite).map(cartao));
   if (!lista.length) {
     ul.replaceChildren(h("li", { class: "vazio" },
@@ -410,7 +426,7 @@ function renderChips() {
     ["esf", S.esf && `Esfera: ${S.esf}`],
     ["prazo", S.prazo && `Propostas em até ${S.prazo === "1" ? "1 dia" : S.prazo + " dias"}`],
     ["vmin", S.vmin !== "" && `Valor mínimo: ${fmtBRL.format(Number(S.vmin))}`],
-    ["srp", S.srp && "Registro de preços"], ["novo", S.novo && "Somente novos"],
+    ["srp", S.srp && "Registro de preços"], ["novo", S.novo && "Somente novos"], ["susp", S.susp && "Incluindo suspensos"],
     ["ate80", S.ate80 && "Valor total até R$ 80 mil"],
   ];
   $("chips").replaceChildren(...defs.filter(([, t]) => t).map(([k, t, fn]) =>
@@ -428,6 +444,7 @@ function limparCampo(k) {
 function aoFiltrar() {
   S.limite = 30;
   gravarHash(false); renderChips(); renderLista(); atualizarPainel();
+  if (S.aba) renderAba();
 }
 
 /* ---------- empresa (CNPJ) ---------- */
@@ -439,22 +456,24 @@ const MSG_CNPJ = {
 };
 
 async function consultarCnpj(ev) {
-  ev.preventDefault();
+  ev?.preventDefault();
   const campo = $("fCnpj"), msg = $("cnpjMsg");
   const v = limpar(campo.value);
   if (!valido(v)) { msg.textContent = "CNPJ inválido. Confira os 14 caracteres e os dígitos finais."; campo.setAttribute("aria-invalid", "true"); return; }
   campo.removeAttribute("aria-invalid");
+  if (empresa && limpar(empresa.cnpj) === v) return;
   pedidoCnpj?.abort();
   pedidoCnpj = new AbortController();
-  const tempo = setTimeout(() => pedidoCnpj.abort(), 12000);
+  const meu = pedidoCnpj;
+  const tempo = setTimeout(() => meu.abort(), 12000);
   $("btnCnpj").disabled = true;
   msg.textContent = "Consultando o CNPJ...";
   try {
-    const emp = await buscarEmpresa(v, pedidoCnpj.signal);
+    const emp = await buscarEmpresa(v, meu.signal);
     aplicarEmpresa(emp);
     msg.textContent = "";
   } catch (e) {
-    msg.textContent = MSG_CNPJ[e instanceof ErroCnpj ? e.codigo : "indisponivel"];
+    if (meu === pedidoCnpj) msg.textContent = MSG_CNPJ[e instanceof ErroCnpj ? e.codigo : "indisponivel"];
   } finally {
     clearTimeout(tempo);
     $("btnCnpj").disabled = false;
@@ -463,11 +482,11 @@ async function consultarCnpj(ev) {
 
 function aplicarEmpresa(emp) {
   empresa = emp;
-  const r = temasDosCnaes([emp.principal, ...emp.secundarios]);
-  empresa.temasAuto = r.temas;
-  empresa.mapeados = r.mapeados;
-  S.t = r.temas.join(",");
+  empresa.cnaes = analisarCnaes(emp);
+  empresa.mapeados = empresa.cnaes.some((c) => c.ativo);
+  S.t = temasAtivos(empresa.cnaes).join(",");
   S.ate80 = false; S.mun = ""; S.limite = 30;
+  S.ord = empresa.mapeados ? "aderencia" : S.ord;
   if (UF_NOME[emp.uf]) { S.uf = emp.uf; S.reg = ""; }
   carregarTodas();
   gravarHash(true);
@@ -475,9 +494,9 @@ function aplicarEmpresa(emp) {
 }
 
 function removerEmpresa() {
-  empresa = null; S.t = ""; S.ate80 = false; S.limite = 30;
+  empresa = null; S.t = ""; S.ate80 = false; S.limite = 30; if (S.ord === "aderencia") S.ord = "encerramento";
   $("fCnpj").value = ""; $("cnpjMsg").textContent = "";
-  gravarHash(false);
+  sincronizarControles(); gravarHash(false);
   renderChips(); renderLista(); renderEmpresa(); atualizarPainel();
 }
 
@@ -497,10 +516,19 @@ function renderEmpresa() {
       h("span", { class: "emp-sub" }, `${formatar(e.cnpj)} · ${e.municipio || ""}/${e.uf || ""} · ${e.porte || "porte não informado"}`),
       e.situacao && h("span", { class: `tag${ativa ? "" : " warn"}` }, `Situação: ${e.situacao}`)),
     !ativa && e.situacao && h("p", { class: "emp-aviso" }, "A situação cadastral não é ativa. Uma empresa irregular não consegue ser habilitada em licitação."),
-    h("p", { class: "emp-cnae" }, h("b", null, "Atividade principal: "), `${e.principal.codigo} ${e.principal.descricao}`,
-      e.secundarios.length ? ` (e mais ${e.secundarios.length} atividades secundárias)` : ""),
+    h("fieldset", { class: "emp-cnaes" },
+      h("legend", null, e.mapeados
+        ? `Atividades da empresa (${e.cnaes.length}): marque as que devem buscar editais`
+        : "Nenhuma atividade desta empresa tem equivalência na tabela de saúde. Escolha os temas manualmente abaixo"),
+      ...e.cnaes.map((c) => h("label", { class: `chk cnae${c.ativo ? "" : " off"}` },
+        h("input", { type: "checkbox", checked: c.ativo, disabled: !c.temas.length, onchange: (ev) => {
+          c.ativo = ev.target.checked;
+          S.t = temasAtivos(e.cnaes).join(","); S.limite = 30; gravarHash(false); renderChips(); renderLista(); renderEmpresa(); atualizarPainel();
+        } }),
+        h("span", null, h("b", null, `${c.principal ? "Principal" : "Secundária"} ${formatarCnae(c.codigo)}`), ` ${c.descricao}`,
+          h("small", null, c.temas.length ? ` → ${c.temas.map((t) => CATEGORIAS[t]).join(", ")}` : " → sem equivalência em saúde"))))),
     h("fieldset", { class: "emp-temas" },
-      h("legend", null, e.mapeados ? "Temas de saúde ligados aos CNAEs (ajuste se precisar)" : "Nenhum CNAE tem equivalência na tabela de saúde. Escolha os temas manualmente"),
+      h("legend", null, "Temas (ajuste fino)"),
       ...Object.entries(CATEGORIAS).filter(([k]) => k !== "orgao_saude").map(([k, v]) =>
         h("label", { class: "chk" }, h("input", { type: "checkbox", checked: sel.has(k), onchange: (ev) => {
           const s = new Set(temasSel()); ev.target.checked ? s.add(k) : s.delete(k);
@@ -516,6 +544,39 @@ function renderEmpresa() {
     } }), "Mostrar só editais de valor total até R$ 80 mil (referência para ME/EPP; a regra de exclusividade vale por item, confira o edital)"),
     h("p", { class: "emp-nota" }, "A aderência é uma aproximação: o CNAE descreve a atividade da empresa, não o objeto da licitação. O painel não verifica habilitação (certidões, cadastros, qualificação técnica).")
   ].filter(Boolean));
+}
+
+/* ---------- abas: editais | contratos | precos | PCA ---------- */
+let tokenAba = 0;
+const TITULO_ABA = { contratos: "Contratos vigentes de saúde", precos: "Preços de referência", pca: "Planejamento das compras (PCA)" };
+const AJUDA_ABA = {
+  contratos: "Quem está contratado hoje, por quanto e até quando. Útil para saber quem são os concorrentes e quando os contratos vencem.",
+  precos: "Faixa de valores unitários já homologados em compras recentes (menor, mediana e maior). Referência para precificar a proposta, não substitui a pesquisa de preços do edital.",
+  pca: "O que os órgãos pretendem comprar e em que data, segundo o Plano de Contratações Anual. Permite chegar antes do edital.",
+};
+
+async function renderAba() {
+  const meu = ++tokenAba;
+  const sec = $("abaMercado");
+  document.querySelectorAll("[data-aba]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.aba === S.aba)));
+  $("painelEditais").hidden = !!S.aba;
+  sec.hidden = !S.aba;
+  if (!S.aba) return;
+  sec.replaceChildren(h("p", { class: "emp-msg" }, "Carregando..."));
+  const ufs = ufsAtivas().filter((u) => resumo.ufs[u] || S.uf === u);
+  const args = { ufs, temas: temasSel(), q: S.q, municipio: S.mun };
+  const r = await mercado[S.aba](args);
+  if (meu !== tokenAba) return;
+  const totais = S.aba === "precos" ? `${fmtInt.format(r.n)} itens com preço homologado` : `${fmtInt.format(r.n)} registros · ${fmtBRL.format(r.soma || 0)}`;
+  let limite = 40;
+  const lugar = h("div");
+  const mais = h("button", { class: "btn sec", type: "button" }, "Mostrar mais");
+  const pintar = () => { lugar.replaceChildren(r.render(limite)); mais.hidden = r.n <= limite; };
+  mais.addEventListener("click", () => { limite += 40; pintar(); });
+  pintar();
+  sec.replaceChildren(h("h2", null, `${TITULO_ABA[S.aba]}: ${nomeTerritorio()}`), h("p", { class: "sub" }, `${AJUDA_ABA[S.aba]} Filtros de tema, busca e território valem aqui também.`),
+    h("p", { class: "sub" }, r.semArquivo ? "Os dados desta aba ainda não foram coletados. Eles aparecem após as próximas execuções do robô." : totais),
+    lugar, h("div", { class: "mais" }, mais));
 }
 
 /* ---------- legenda de cores (tambem filtra) ---------- */
@@ -537,7 +598,9 @@ function abrirDetalhe(e) {
   $("dlgT").textContent = `${e.modalidade || "Contratação"} ${e.numero ? `nº ${e.numero}` : ""}`.trim();
   const origem = urlSegura(e.origem);
   const linha = (k, v) => v ? [h("dt", null, k), h("dd", null, v)] : [];
-  $("dlgB").replaceChildren(
+  const extra = h("div", { class: "det-extra" }, e.n_itens ? h("p", { class: "emp-msg" }, "Carregando itens e documentos...") : null);
+  $("dlgB").replaceChildren(...[
+    e.estado === "suspensa" && h("p", { class: "emp-aviso" }, "Este edital consta como suspenso no PNCP. Confira a situação antes de preparar proposta."),
     h("div", { class: "resumo" }, h("span", { class: "rot" }, "Resumo do objeto"), h("p", null, resumirObjeto(e.objeto) || "Objeto não informado")),
     h("div", { class: "resumo" }, h("span", { class: "rot" }, "Objeto completo"), h("p", { class: "obj" }, e.objeto || "Objeto não informado")),
     h("dl", null,
@@ -546,23 +609,56 @@ function abrirDetalhe(e) {
       ...linha("Valor estimado", valorTxt(e)), ...linha("Modo de disputa", e.disputa),
       ...linha("Processo", e.processo), ...linha("Situação", e.situacao),
       ...linha("Publicação no PNCP", dataHora(e.publicado)), ...linha("Início das propostas", dataHora(e.abertura)),
-      ...linha("Fim das propostas", dataHora(e.encerramento)),
-      ...linha("Temas", e.cat.map((c) => CATEGORIAS[c] || c).join(", ")), ...linha("Registro de preços", e.srp ? "Sim" : "Não")));
+      ...linha("Fim das propostas", dataHora(e.encerramento)), ...linha("Última alteração", e.alterado_em ? dataHora(e.alterado_em) : ""),
+      ...linha("Temas", e.cat.map((c) => CATEGORIAS[c] || c).join(", ")), ...linha("Registro de preços", e.srp ? "Sim" : "Não")),
+    extra].filter(Boolean));
   $("dlgF").replaceChildren(...[
-    e.link && h("a", { class: "btn", href: e.link, target: "_blank", rel: "noopener noreferrer", "data-conv": "editais_dialogo_pncp" }, "Abrir edital no PNCP ↗"),
+    urlSegura(e.doc_edital) && h("a", { class: "btn", href: e.doc_edital, target: "_blank", rel: "noopener noreferrer", "data-conv": "editais_dialogo_pdf" }, "Baixar edital (PDF) ↗"),
+    e.link && h("a", { class: "btn sec", href: e.link, target: "_blank", rel: "noopener noreferrer", "data-conv": "editais_dialogo_pncp" }, "Abrir edital no PNCP ↗"),
     origem && h("a", { class: "btn sec", href: origem, target: "_blank", rel: "noopener noreferrer" }, "Sistema de origem ↗"),
     h("a", { class: "btn sec", href: "https://partelli.pro/#contato", "data-conv": "editais_analise" }, "Pedir análise deste edital"),
   ].filter(Boolean));
   $("dlg").showModal();
+  if (e.n_itens || e.n_docs) preencherExtra(e, extra);
+}
+
+async function preencherExtra(e, alvo) {
+  const [dets, precos] = await Promise.all([mercado.carregarDet(e.uf), mercado.carregarPrecos(e.uf)]);
+  const d = dets?.[e.id];
+  if (!d) { alvo.replaceChildren(h("p", { class: "emp-msg" }, "Itens e documentos ainda não foram coletados para este edital. Eles chegam nas próximas coletas diárias.")); return; }
+  const ref = precos?.itens || {};
+  const real = (v) => (v == null ? "-" : v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
+  const blocos = [];
+  if (d.itens?.length) {
+    blocos.push(h("h3", null, `Itens (${fmtInt.format(d.n_itens || d.itens.length)})`),
+      h("div", { class: "tabela-rolagem" }, h("table", { class: "tb" }, h("caption", { class: "sr" }, "Itens do edital"),
+        h("thead", null, h("tr", null, ...["Nº", "Descrição", "Qtd.", "Unidade", "Unitário estimado", "Referência (mediana de compras homologadas)"].map((c) => h("th", { scope: "col" }, c)))),
+        h("tbody", null, ...d.itens.map((i) => {
+          const r = ref[i.k];
+          return h("tr", null, h("td", null, String(i.n)), h("td", null, i.d), h("td", { class: "num" }, i.q != null ? fmtInt.format(i.q) : "-"), h("td", null, i.u || "-"),
+            h("td", { class: "num" }, real(i.vu)),
+            h("td", { class: "num" }, r ? `${real(r.md)} (${r.n} ${r.n === 1 ? "compra" : "compras"}, faixa ${real(r.mn)} a ${real(r.mx)})` : "Sem referência"));
+        })))),
+      d.n_itens > d.itens.length && h("p", { class: "emp-nota" }, `Exibindo ${d.itens.length} de ${fmtInt.format(d.n_itens)} itens. A lista completa está no PNCP.`));
+  }
+  if (d.docs?.length) {
+    blocos.push(h("h3", null, "Documentos"), h("ul", { class: "docs" }, ...d.docs.filter((x) => urlSegura(x.url)).map((x) =>
+      h("li", null, h("a", { href: x.url, target: "_blank", rel: "noopener noreferrer" }, `${x.t || x.tp || "Documento"} ↗`), x.pub ? ` (${data(x.pub)})` : ""))));
+  }
+  if (d.hist?.length) {
+    blocos.push(h("h3", null, "Histórico de alterações"), h("ul", { class: "docs" }, ...d.hist.slice(0, 10).map((x) =>
+      h("li", null, `${dataHora(x.em)}: ${x.tp || "Registro"}${x.dc ? ` (${x.dc})` : ""}${x.j ? `. ${x.j}` : ""}`))));
+  }
+  alvo.replaceChildren(...blocos.filter(Boolean));
 }
 
 function exportarCsv() {
   const l = filtrados();
-  const cab = ["UF", "Município", "Órgão", "Esfera", "Modalidade", "Número", "Objeto", "Valor estimado (R$)", "Publicação", "Propostas até", "Temas", "Link PNCP"];
+  const cab = ["UF", "Município", "Órgão", "Esfera", "Modalidade", "Número", "Objeto", "Valor estimado (R$)", "Publicação", "Propostas até", "Temas", "Situação", "Itens", "Link PNCP"];
   baixarCsv(`editais-${S.uf || S.reg || "brasil"}-${meta.atualizado_em.slice(0, 10)}.csv`.replace(/\s+/g, "-"), [cab, ...l.map((e) => [
     e.uf, e.municipio, e.orgao, e.esfera, e.modalidade, `${e.numero || ""}`, e.objeto,
     e.valor != null ? String(e.valor).replace(".", ",") : "", data(e.publicado), data(e.encerramento),
-    e.cat.map((c) => CATEGORIAS[c] || c).join(", "), e.link || ""])]);
+    e.cat.map((c) => CATEGORIAS[c] || c).join(", "), e.estado === "suspensa" ? "Suspensa" : "Aberta", e.n_itens ?? "", e.link || ""])]);
 }
 
 /* ---------- inicializacao ---------- */
@@ -580,7 +676,7 @@ function ligarEventos() {
   $("fReg").addEventListener("change", (ev) => escolherRegiao(ev.target.value));
   $("fUf").addEventListener("change", (ev) => { if (ev.target.value) escolherUF(ev.target.value); else voltarBrasilMantendoRegiao(); });
   ligar("fMod", "mod"); ligar("fCat", "cat"); ligar("fEsf", "esf"); ligar("fPrazo", "prazo");
-  ligar("fSrp", "srp"); ligar("fNovo", "novo"); ligar("fOrd", "ord");
+  ligar("fSrp", "srp"); ligar("fNovo", "novo"); ligar("fSusp", "susp"); ligar("fOrd", "ord");
   $("fVmin").addEventListener("input", debounce((ev) => { S.vmin = ev.target.value; aoFiltrar(); }, 250));
   $("btnLimpar").addEventListener("click", () => {
     const { uf, reg, m } = S;
@@ -591,7 +687,13 @@ function ligarEventos() {
   $("btnVoltar").addEventListener("click", voltarBrasil);
   $("btnCsv").addEventListener("click", exportarCsv);
   $("formCnpj").addEventListener("submit", consultarCnpj);
-  $("fCnpj").addEventListener("input", (ev) => { ev.target.value = formatar(ev.target.value); });
+  const buscaAuto = debounce(() => { if (valido($("fCnpj").value)) consultarCnpj(); }, 350);
+  $("fCnpj").addEventListener("input", (ev) => {
+    ev.target.value = formatar(ev.target.value);
+    ev.target.removeAttribute("aria-invalid");
+    if (limpar(ev.target.value).length === 14) buscaAuto(); else $("cnpjMsg").textContent = "";
+  });
+  document.querySelectorAll("[data-aba]").forEach((b) => b.addEventListener("click", () => { S.aba = b.dataset.aba; gravarHash(false); renderAba(); }));
   $("btnCnpjLimpar").addEventListener("click", removerEmpresa);
   $("dlgX").addEventListener("click", () => $("dlg").close());
   $("dlg").addEventListener("click", (ev) => { if (ev.target === $("dlg")) $("dlg").close(); });
@@ -608,7 +710,7 @@ function voltarBrasilMantendoRegiao() {
 function renderTudo() {
   renderUpd();
   sincronizarControles();
-  renderKpis(); renderRank(); renderChips(); renderLista(); renderEmpresa();
+  renderKpis(); renderRank(); renderChips(); renderLista(); renderEmpresa(); renderAba();
   return renderMapa();
 }
 

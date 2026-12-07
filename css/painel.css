@@ -245,3 +245,27 @@ footer p{margin:0 0 6px}
 .legcores button.tag{cursor:pointer;font-family:inherit}
 .legcores button.tag[aria-pressed="true"]{outline:3px solid var(--focus);outline-offset:1px}
 .legcores button.tag.esf{--h:250}
+
+/* ---- abas, CNAE, tabelas (fases 1 a 3) ---- */
+.abas{display:flex;gap:4px;flex-wrap:wrap;margin:18px 0 12px;border-bottom:2px solid var(--line)}
+.abas button{font:inherit;font-weight:600;background:none;border:0;border-bottom:3px solid transparent;margin-bottom:-2px;padding:10px 14px;cursor:pointer;color:var(--muted,#4b5563)}
+.abas button[aria-selected="true"]{color:#0C326F;border-bottom-color:#1351B4}
+.abas button:focus-visible{outline:3px solid #1351B4;outline-offset:2px}
+.mercado{margin-bottom:18px}
+.tabela-rolagem{overflow-x:auto;margin:10px 0}
+.tb{width:100%;border-collapse:collapse;font-size:.9rem}
+.tb th,.tb td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.tb th{background:#eef3fb;color:#0C326F;font-weight:700;white-space:nowrap}
+.tb td.num{text-align:right;white-space:nowrap}
+.tb small{display:block;color:var(--muted,#4b5563)}
+.tag.warn{background:#fff4d6;color:#7a4b00;border-color:#e6c36a}
+.tag.ader{background:#e6f4ea;color:#0b5d1e;border-color:#9ccfa8}
+.ed.susp{opacity:.85;border-style:dashed}
+.itens-res{margin:6px 0;font-size:.9rem}
+.emp-cnaes{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:10px 0}
+.emp-cnaes legend{font-weight:700;padding:0 6px}
+.chk.cnae{display:flex;gap:8px;align-items:flex-start;margin:6px 0}
+.chk.cnae.off{opacity:.7}
+.chk.cnae small{color:#0b5d1e}
+.det-extra h3{margin:16px 0 6px;font-size:1rem;color:#0C326F}
+ul.docs{padding-left:18px;margin:6px 0}

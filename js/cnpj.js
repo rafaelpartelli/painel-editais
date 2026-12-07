@@ -4,6 +4,7 @@
 import { norm } from "./util.js";
 
 const URL_BASE = "https://brasilapi.com.br/api/cnpj/v1/";
+const URL_RESERVA = "https://publica.cnpj.ws/cnpj/";
 
 export class ErroCnpj extends Error {
   constructor(codigo) { super(codigo); this.codigo = codigo; }
@@ -51,15 +52,46 @@ export function normalizarEmpresa(j) {
   };
 }
 
-export async function buscarEmpresa(cnpj, sinal) {
+// Fonte reserva (CNPJ.ws, consulta publica): formato diferente, convertido para o da BrasilAPI.
+function deCnpjWs(j) {
+  const est = j.estabelecimento || {};
+  const cn = (a) => ({ codigo: String(a?.subclasse || a?.id || "").replace(/\D/g, ""), descricao: a?.descricao || "" });
+  return {
+    cnpj: est.cnpj || "",
+    razao: j.razao_social || "",
+    fantasia: est.nome_fantasia || "",
+    uf: (est.estado?.sigla || "").toUpperCase(),
+    municipio: est.cidade?.nome || "",
+    situacao: est.situacao_cadastral || "",
+    porte: j.porte?.descricao || "",
+    mepp: /micro|pequeno/.test(norm(j.porte?.descricao || "")),
+    principal: cn(est.atividade_principal),
+    secundarios: (est.atividades_secundarias || []).map(cn).filter((c) => c.codigo && c.codigo !== "0"),
+  };
+}
+
+async function pedir(url, sinal) {
   let r;
   try {
-    r = await fetch(URL_BASE + limpar(cnpj), { signal: sinal, headers: { Accept: "application/json" } });
+    r = await fetch(url, { signal: sinal, headers: { Accept: "application/json" } });
   } catch (e) {
     throw new ErroCnpj(e.name === "AbortError" ? "tempo" : "indisponivel");
   }
   if (r.status === 404 || r.status === 400) throw new ErroCnpj("nao_encontrado");
   if (r.status === 429) throw new ErroCnpj("limite");
   if (!r.ok) throw new ErroCnpj("indisponivel");
-  try { return normalizarEmpresa(await r.json()); } catch { throw new ErroCnpj("indisponivel"); }
+  try { return await r.json(); } catch { throw new ErroCnpj("indisponivel"); }
+}
+
+export async function buscarEmpresa(cnpj, sinal) {
+  const c = limpar(cnpj);
+  try {
+    return normalizarEmpresa(await pedir(URL_BASE + c, sinal));
+  } catch (e) {
+    if (e.codigo === "nao_encontrado" || e.codigo === "tempo") throw e;
+    // BrasilAPI indisponivel ou no limite: tenta a fonte reserva
+    const emp = deCnpjWs(await pedir(URL_RESERVA + c, sinal));
+    if (!emp.principal.codigo) throw new ErroCnpj("indisponivel");
+    return emp;
+  }
 }

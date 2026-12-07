@@ -13,8 +13,8 @@
 <meta property="og:url" content="https://partelli.pro/editais/">
 <meta property="og:image" content="https://partelli.pro/img/og.jpg">
 <meta name="theme-color" content="#0C326F">
-<link rel="stylesheet" href="css/painel.css?v=2">
-<link rel="modulepreload" href="js/app.js?v=2">
+<link rel="stylesheet" href="css/painel.css?v=3">
+<link rel="modulepreload" href="js/app.js?v=3">
 <link rel="preload" href="mapas/brasil.json" as="fetch" crossorigin>
 <link rel="preload" href="dados/resumo.json" as="fetch" crossorigin>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Painel de Editais de Saúde","url":"https://partelli.pro/editais/","applicationCategory":"BusinessApplication","inLanguage":"pt-BR","creator":{"@type":"Person","name":"Rafael Tartaglias Partelli","url":"https://partelli.pro/"},"isAccessibleForFree":true}</script>
@@ -89,10 +89,10 @@
 
   <section class="card empresa" aria-labelledby="tEmp">
     <h2 id="tEmp">Oportunidades para a sua empresa</h2>
-    <p class="emp-intro">Informe o CNPJ para filtrar os editais pela atividade (CNAE) e pela localização da empresa. A consulta é feita no seu navegador ao serviço BrasilAPI, que recebe o número digitado. Este painel não guarda o CNPJ.</p>
+    <p class="emp-intro">Digite o CNPJ e os editais abrem sozinhos, filtrados pela atividade principal e pelas atividades secundárias (CNAE) da empresa e pelo estado dela. A consulta é feita no seu navegador ao serviço BrasilAPI (com o CNPJ.ws como reserva), que recebe o número digitado. Este painel não guarda o CNPJ.</p>
     <form id="formCnpj" class="emp-form" novalidate>
       <div><label for="fCnpj">CNPJ da empresa</label><input id="fCnpj" type="text" inputmode="text" autocomplete="off" maxlength="18" placeholder="00.000.000/0000-00" aria-describedby="cnpjMsg"></div>
-      <button class="btn" type="submit" id="btnCnpj">Buscar empresa</button>
+      <button class="btn" type="submit" id="btnCnpj">Buscar agora</button>
       <button class="btn sec" type="button" id="btnCnpjLimpar" hidden>Remover empresa</button>
     </form>
     <p id="cnpjMsg" class="emp-msg" role="status" aria-live="polite"></p>
@@ -114,12 +114,21 @@
       <div><label class="fl" for="fVmin">Valor estimado mínimo (R$)</label><input id="fVmin" type="number" min="0" step="1000" inputmode="numeric" style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:var(--paper);color:var(--text);width:170px"></div>
       <label class="chk"><input type="checkbox" id="fSrp"> Somente registro de preços (SRP)</label>
       <label class="chk"><input type="checkbox" id="fNovo"> Somente novos</label>
+      <label class="chk"><input type="checkbox" id="fSusp"> Incluir editais suspensos</label>
       <button class="btn sec sm" id="btnLimpar" type="button">Limpar filtros</button>
     </div>
     <div class="chips" id="chips" aria-label="Filtros ativos"></div>
   </section>
 
-  <section aria-labelledby="tRes">
+  <nav class="abas" role="tablist" aria-label="Tipo de informação">
+  <button type="button" role="tab" data-aba="" aria-selected="true">Editais abertos</button>
+  <button type="button" role="tab" data-aba="contratos" aria-selected="false">Contratos vigentes</button>
+  <button type="button" role="tab" data-aba="precos" aria-selected="false">Preços de referência</button>
+  <button type="button" role="tab" data-aba="pca" aria-selected="false">Planejamento (PCA)</button>
+</nav>
+<section id="abaMercado" class="card mercado" hidden></section>
+
+<section id="painelEditais" aria-labelledby="tRes">
     <div class="res-h">
       <div>
         <h2 id="tRes">Editais</h2>
@@ -127,7 +136,7 @@
       </div>
       <div class="res-tools">
         <label for="fOrd" class="sr">Ordenar por</label>
-        <select id="fOrd"><option value="encerramento">Prazo mais próximo</option><option value="valor">Maior valor</option><option value="publicado">Mais recentes</option></select>
+        <select id="fOrd"><option value="aderencia">Maior aderência à empresa</option><option value="encerramento">Prazo mais próximo</option><option value="valor">Maior valor</option><option value="publicado">Mais recentes</option></select>
         <button class="btn sec sm" id="btnCsv" type="button">Baixar planilha (CSV)</button>
       </div>
     </div>
@@ -152,7 +161,7 @@
 <footer>
   <div class="wrap">
     <p>Fonte: Portal Nacional de Contratações Públicas (PNCP), API de Consulta. Este painel não é um canal oficial do PNCP nem do governo federal.</p>
-    <p>Rafael Tartaglias Partelli, Administrador, CRA/ES 15721. <a href="https://partelli.pro/">partelli.pro</a>. O painel não usa cookies de rastreamento nem guarda dados de quem navega. Ao consultar um CNPJ, o número digitado é enviado do seu navegador ao serviço BrasilAPI.</p>
+    <p>Rafael Tartaglias Partelli, Administrador, CRA/ES 15721. <a href="https://partelli.pro/">partelli.pro</a>. O painel não usa cookies de rastreamento nem guarda dados de quem navega. Ao consultar um CNPJ, o número digitado é enviado do seu navegador ao serviço BrasilAPI (ou, se ele falhar, ao CNPJ.ws).</p>
   </div>
 </footer>
 
@@ -162,7 +171,7 @@
   <div class="dlg-f" id="dlgF"></div>
 </dialog>
 
-<script type="module" src="js/app.js?v=2"></script>
+<script type="module" src="js/app.js?v=3"></script>
 <noscript><div class="wrap"><p class="erro">Este painel precisa de JavaScript para exibir o mapa e os filtros. Os editais também estão no <a href="https://pncp.gov.br/app/editais">portal oficial do PNCP</a>.</p></div></noscript>
 </body>
 </html>
