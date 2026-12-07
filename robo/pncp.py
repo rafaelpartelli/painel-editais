@@ -1,5 +1,6 @@
 """Funcoes comuns do robo de editais: HTTP com tentativas, classificador de saude,
 situacao da compra e chaves de item. Somente biblioteca padrao (Python 3.9+)."""
+import http.client
 import json
 import os
 import re
@@ -62,7 +63,7 @@ def carregar_config():
         return json.load(fp)
 
 
-def pegar(url, tentativas=5, timeout=60):
+def pegar(url, tentativas=7, timeout=60):
     """GET com tentativas, backoff e respeito a Retry-After (HTTP 429/5xx). Devolve JSON (dict ou lista)."""
     espera = 2.0
     ultimo = None
@@ -84,7 +85,8 @@ def pegar(url, tentativas=5, timeout=60):
                 continue
             detalhe = e.read().decode("utf-8", "replace")[:300]
             raise RuntimeError(f"HTTP {e.code} em {url}: {detalhe}") from e
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+        except (urllib.error.URLError, http.client.HTTPException, OSError, json.JSONDecodeError) as e:
+            # inclui RemoteDisconnected, reset de conexao, timeout e DNS: o PNCP derruba conexoes sob carga
             ultimo = e
             time.sleep(espera)
             espera = min(espera * 2, 60)

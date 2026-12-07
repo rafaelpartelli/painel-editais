@@ -125,8 +125,8 @@ def coleta_completa(a, cfg, cls, escopo, agora, agora_iso, saida, por_uf, extras
         print(f"[{uf}] coletando...", flush=True)
         try:
             brutos = buscar_uf_com_plano_b(a.base_url, uf, hoje, tam, a.pausa)
-        except RuntimeError as e:
-            erros[uf] = str(e)[:300]
+        except Exception as e:   # qualquer falha de uma UF nao derruba as demais
+            erros[uf] = f"{type(e).__name__}: {e}"[:300]
             print(f"[{uf}] ERRO: {e}", file=sys.stderr, flush=True)
             continue   # preserva o ultimo arquivo bom; nao zera a UF por falha de rede
         editais, vistos, cand = {}, set(), []
