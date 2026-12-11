@@ -165,5 +165,9 @@
     "max_orgaos": 150,
     "max_itens_orgao": 60,
     "tam_pagina": 500
+  },
+  "enriquecimento_regiao": {
+    "max_chamadas": 1200,
+    "tempo_max_min": 20
   }
 }

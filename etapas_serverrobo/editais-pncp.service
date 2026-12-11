@@ -1,0 +1,11 @@
+[Unit]
+Description=Robô de editais do PNCP (etapas por região)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=rafael
+WorkingDirectory=/home/rafael/Documentos/Site_partelli/site_editais
+ExecStart=/home/rafael/Documentos/Site_partelli/site_editais/robo/rodar_etapas.sh
+TimeoutStartSec=6h

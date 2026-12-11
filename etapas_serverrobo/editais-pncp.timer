@@ -1,0 +1,10 @@
+[Unit]
+Description=Editais do PNCP, todos os dias às 21:00 (Brasília)
+
+[Timer]
+OnCalendar=*-*-* 21:00:00 America/Sao_Paulo
+Persistent=true
+RandomizedDelaySec=0
+
+[Install]
+WantedBy=timers.target

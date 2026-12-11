@@ -20,6 +20,27 @@ FUSO = timezone(timedelta(hours=-3))  # Brasilia
 UFS = ["AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA",
        "PB", "PE", "PI", "PR", "RJ", "RN", "RO", "RR", "RS", "SC", "SE", "SP", "TO"]
 
+# Regioes do IBGE: cada etapa do robo cobre uma regiao (codigo -> nome e UFs).
+REGIOES = {
+    "N": ("Norte", ["AC", "AM", "AP", "PA", "RO", "RR", "TO"]),
+    "NE": ("Nordeste", ["AL", "BA", "CE", "MA", "PB", "PE", "PI", "RN", "SE"]),
+    "CO": ("Centro-Oeste", ["DF", "GO", "MS", "MT"]),
+    "SE": ("Sudeste", ["ES", "MG", "RJ", "SP"]),
+    "S": ("Sul", ["PR", "RS", "SC"]),
+}
+ORDEM_ETAPAS = ["SE", "NE", "S", "CO", "N"]
+
+
+def ufs_da_regiao(codigos):
+    """'NE,S' -> lista de UFs, na ordem alfabetica; codigo invalido gera ValueError."""
+    ufs = []
+    for c in [x.strip().upper() for x in codigos.split(",") if x.strip()]:
+        if c not in REGIOES:
+            raise ValueError(f"regiao desconhecida: {c} (use {', '.join(REGIOES)})")
+        ufs.extend(REGIOES[c][1])
+    return sorted(set(ufs))
+
+
 # Tabela de modalidades do PNCP (Lei 14.133/2021), usada so se a API nao trouxer o nome.
 MODALIDADES = {1: "Leilão eletrônico", 2: "Diálogo competitivo", 3: "Concurso",
                4: "Concorrência eletrônica", 5: "Concorrência presencial",

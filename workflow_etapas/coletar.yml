@@ -1,0 +1,125 @@
+name: Coletar editais do PNCP (etapas por regiao)
+
+on:
+  schedule:
+    # 21:00 (principal), 22:00 e 23:00 (reforcos) em Brasilia = 00:00, 01:00 e 02:00 UTC (cron do GitHub e sempre em UTC).
+    # Os reforcos so rodam se nenhuma coleta agendada tiver terminado com sucesso no dia (ver job "verificar").
+    - cron: "0 0 * * *"
+    - cron: "0 1 * * *"
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      etapas:
+        description: "Etapas separadas por espaco (SE NE S CO N FASE3). Vazio = todas"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: coletar-editais
+  cancel-in-progress: false
+
+jobs:
+  verificar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      executar: ${{ steps.d.outputs.executar }}
+    steps:
+      - id: d
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENTO: ${{ github.event_name }}
+        run: |
+          export TZ=America/Sao_Paulo
+          inicio="$(date -d "$(date +%F) 00:00" -u +%Y-%m-%dT%H:%M:%SZ)"
+          feitas="$(gh run list -R "$GITHUB_REPOSITORY" --workflow coletar.yml --status success --limit 30 --json databaseId,createdAt,event --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID and .event == \"schedule\" and .createdAt >= \"$inicio\")] | length")"
+          if [ "$EVENTO" = "schedule" ] && [ "${feitas:-0}" != "0" ]; then echo "executar=false" >> "$GITHUB_OUTPUT"; else echo "executar=true" >> "$GITHUB_OUTPUT"; fi
+
+  coletar:
+    needs: verificar
+    if: needs.verificar.outputs.executar == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      TZ: America/Sao_Paulo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Configurar Git
+        run: |
+          git config user.name  "robo-editais"
+          git config user.email "robo-editais@users.noreply.github.com"
+
+      # Cada etapa roda isolada (continue-on-error) e publica seus dados logo ao terminar.
+      - name: Etapa SE (Sudeste)
+        id: se
+        if: ${{ github.event.inputs.etapas == '' || contains(github.event.inputs.etapas, 'SE') }}
+        continue-on-error: true
+        timeout-minutes: 50
+        run: python3 robo/coletar_editais.py --regiao SE
+      - name: Publicar SE
+        if: ${{ !cancelled() && steps.se.conclusion != 'skipped' }}
+        run: bash robo/publicar_etapa.sh SE
+
+      - name: Etapa NE (Nordeste)
+        id: ne
+        if: ${{ !cancelled() && (github.event.inputs.etapas == '' || contains(github.event.inputs.etapas, 'NE')) }}
+        continue-on-error: true
+        timeout-minutes: 50
+        run: python3 robo/coletar_editais.py --regiao NE
+      - name: Publicar NE
+        if: ${{ !cancelled() && steps.ne.conclusion != 'skipped' }}
+        run: bash robo/publicar_etapa.sh NE
+
+      - name: Etapa S (Sul)
+        id: s
+        if: ${{ !cancelled() && (github.event.inputs.etapas == '' || contains(format(' {0} ', github.event.inputs.etapas), ' S ')) }}
+        continue-on-error: true
+        timeout-minutes: 50
+        run: python3 robo/coletar_editais.py --regiao S
+      - name: Publicar S
+        if: ${{ !cancelled() && steps.s.conclusion != 'skipped' }}
+        run: bash robo/publicar_etapa.sh S
+
+      - name: Etapa CO (Centro-Oeste)
+        id: co
+        if: ${{ !cancelled() && (github.event.inputs.etapas == '' || contains(github.event.inputs.etapas, 'CO')) }}
+        continue-on-error: true
+        timeout-minutes: 50
+        run: python3 robo/coletar_editais.py --regiao CO
+      - name: Publicar CO
+        if: ${{ !cancelled() && steps.co.conclusion != 'skipped' }}
+        run: bash robo/publicar_etapa.sh CO
+
+      - name: Etapa N (Norte)
+        id: n
+        if: ${{ !cancelled() && (github.event.inputs.etapas == '' || contains(format(' {0} ', github.event.inputs.etapas), ' N ')) }}
+        continue-on-error: true
+        timeout-minutes: 50
+        run: python3 robo/coletar_editais.py --regiao N
+      - name: Publicar N
+        if: ${{ !cancelled() && steps.n.conclusion != 'skipped' }}
+        run: bash robo/publicar_etapa.sh N
+
+      - name: Etapa nacional (contratos, precos e PCA)
+        id: f3
+        if: ${{ !cancelled() && (github.event.inputs.etapas == '' || contains(github.event.inputs.etapas, 'FASE3')) }}
+        continue-on-error: true
+        timeout-minutes: 90
+        run: python3 robo/coletar_editais.py --so-fase3
+      - name: Publicar FASE3
+        if: ${{ !cancelled() && steps.f3.conclusion != 'skipped' }}
+        run: bash robo/publicar_etapa.sh FASE3
+
+      - name: Falhar se alguma etapa falhou
+        if: ${{ !cancelled() }}
+        run: |
+          r="${{ steps.se.outcome }} ${{ steps.ne.outcome }} ${{ steps.s.outcome }} ${{ steps.co.outcome }} ${{ steps.n.outcome }} ${{ steps.f3.outcome }}"
+          echo "Resultado das etapas: $r"
+          case "$r" in *failure*) echo "Ha etapa com falha" >&2; exit 1;; esac

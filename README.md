@@ -12,6 +12,17 @@ O robô (`robo/coletar_editais.py`) roda em três fases, cada uma isolada: se um
 
 A página (`index.html`, `js/`, `css/`) lê esses arquivos e desenha o mapa do Brasil e o de cada estado (`mapas/`). Se uma UF falhar, o robô mantém o arquivo anterior dela e registra o erro.
 
+## Etapas por região (dezembro de 2026)
+
+A coleta deixou de ser uma rodada única. Ela agora roda em seis etapas independentes, na ordem Sudeste (SE), Nordeste (NE), Sul (S), Centro-Oeste (CO), Norte (N) e etapa nacional (FASE3: contratos, preços e PCA). Motivo: com uma rodada só, a cota de chamadas da fase 1 acabava antes de cobrir os editais e a fase 3 não chegava a rodar (em 11/12/2026 o `meta.json` publicado tinha `fase3: null` e 2.008 editais pendentes de itens).
+
+- `python3 robo/coletar_editais.py --regiao SE` coleta as UFs da região (fases 1 e 2). Cada região tem cursor próprio em `dados/estado.json` (`etapas.<REGIÃO>`); a primeira execução herda o cursor nacional, sem refazer a coleta completa.
+- `python3 robo/coletar_editais.py --so-fase3` roda só a etapa nacional, a partir dos editais já gravados.
+- Orçamento da fase 1 por região: `enriquecimento_regiao` em `robo/config.json` (1.200 chamadas e 20 minutos).
+- Cada etapa grava os dados e publica no Git ao terminar. Se uma falhar, as outras seguem e o erro aparece em `meta.json` (`etapas.<REGIÃO>.ufs_com_erro`).
+- No serverrobo: `robo/rodar_etapas.sh` (todas as etapas) ou `robo/rodar_etapas.sh NE S`; agendamento diário às 21:00 com `etapas_serverrobo/editais-pncp.timer`.
+- No GitHub (reserva): `workflow_etapas/coletar.yml`, que substitui `.github/workflows/coletar.yml`.
+
 Uso na linha de comando: `--modo auto|completo|incremental` e `--fases 1,2,3` (por exemplo, `--fases 1,2` para pular a fase 3).
 
 ## Publicar

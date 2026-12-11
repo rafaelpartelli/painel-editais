@@ -10,6 +10,12 @@ Fases:
   fase 2     coleta incremental diaria + controle de situacao (suspenso, revogado, anulado)
   fase 3     contratos vigentes, precos de referencia e plano de contratacoes (PCA)
 
+Etapas por regiao (Norte N, Nordeste NE, Centro-Oeste CO, Sudeste SE, Sul S):
+  python3 robo/coletar_editais.py --regiao SE          # etapa do Sudeste: fases 1 e 2 so nas UFs da regiao
+  python3 robo/coletar_editais.py --so-fase3           # etapa nacional: contratos, precos e PCA (sem coletar editais)
+  Cada regiao tem o proprio cursor em dados/estado.json (etapas.<REGIAO>), entao uma falha em uma regiao
+  nao atrasa nem refaz as outras. Orcamento da fase 1 por etapa: enriquecimento_regiao em config.json.
+
 Uso:
   python3 robo/coletar_editais.py                      # modo automatico (completo 1x por semana, incremental nos demais dias)
   python3 robo/coletar_editais.py --modo completo      # forca a coleta completa
@@ -33,8 +39,9 @@ from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from pncp import (BASE_CONSULTA, BASE_PNCP, ESFERAS, FUSO, MODALIDADES, PORTAL, RAIZ, UFS, Classificador,  # noqa: E402
-                  ainda_aberto, carregar_config, estado_situacao, gravar_json, hoje_ymd, ler_json, num, paginar, pegar)
+from pncp import (BASE_CONSULTA, BASE_PNCP, ESFERAS, FUSO, MODALIDADES, ORDEM_ETAPAS, PORTAL, RAIZ, REGIOES, UFS,  # noqa: E402
+                  Classificador, ainda_aberto, carregar_config, estado_situacao, gravar_json, hoje_ymd, ler_json, num,
+                  paginar, pegar, ufs_da_regiao)
 import fase1_itens  # noqa: E402
 import fase2_incremental  # noqa: E402
 import fase3_inteligencia  # noqa: E402
@@ -115,9 +122,18 @@ def arq_uf(saida, uf):
     return os.path.join(saida, "uf", f"{uf}.json")
 
 
+def ufs_da_execucao(a):
+    """UFs desta execucao: --uf (lista), --regiao (etapa regional) ou todas."""
+    if a.uf:
+        return [u.strip().upper() for u in a.uf.split(",")]
+    if a.regiao:
+        return ufs_da_regiao(a.regiao)
+    return list(UFS)
+
+
 def coleta_completa(a, cfg, cls, escopo, agora, agora_iso, saida, por_uf, extras, erros):
     tam = a.tam_pagina or cfg.get("tamanho_pagina", 50)
-    ufs = [u.strip().upper() for u in a.uf.split(",")] if a.uf else UFS
+    ufs = ufs_da_execucao(a)
     # dataFinal da consulta de propostas abertas e um LIMITE: traz o que encerra ate essa data.
     hoje = (agora + timedelta(days=cfg.get("janela_dias", 180))).strftime("%Y%m%d")
     print(f"Coleta COMPLETA. Propostas abertas com encerramento ate {hoje}", flush=True)
@@ -167,7 +183,7 @@ def coleta_completa(a, cfg, cls, escopo, agora, agora_iso, saida, por_uf, extras
 
 def coleta_incremental(a, cfg, cls, escopo, agora, agora_iso, saida, por_uf, extras, erros, estado):
     inc = cfg.get("incremental", {})
-    ufs = [u.strip().upper() for u in a.uf.split(",")] if a.uf else UFS
+    ufs = ufs_da_execucao(a)
     ult = datetime.fromisoformat(estado["ultima_atualizacao"])
     desde = (ult - timedelta(days=inc.get("sobreposicao_dias", 1))).strftime("%Y%m%d")
     ate = hoje_ymd(agora)
@@ -221,8 +237,20 @@ def main():
     ap.add_argument("--tempo-max-min", type=float, default=75.0,
                     help="orcamento de tempo da coleta completa (UFs restantes ficam para a proxima rodada)")
     ap.add_argument("--modo", choices=["auto", "completo", "incremental"], default="auto")
-    ap.add_argument("--fases", default="1,2,3", help="fases ativas: 1 (itens), 2 (incremental), 3 (contratos, precos, PCA)")
+    ap.add_argument("--fases", default=None, help="fases ativas: 1 (itens), 2 (incremental), 3 (contratos, precos, PCA). "
+                    "Padrao: 1,2,3; com --regiao, 1,2; com --so-fase3, 3")
+    ap.add_argument("--regiao", help="etapa regional: N, NE, CO, SE e/ou S (lista separada por virgula)")
+    ap.add_argument("--so-fase3", action="store_true", help="etapa nacional: so contratos, precos e PCA, sem coletar editais")
     a = ap.parse_args()
+    if a.so_fase3 and (a.regiao or a.uf):
+        ap.error("--so-fase3 nao combina com --regiao nem --uf")
+    if a.regiao:
+        try:
+            ufs_da_regiao(a.regiao)
+        except ValueError as e:
+            ap.error(str(e))
+    if a.fases is None:
+        a.fases = "3" if a.so_fase3 else ("1,2" if a.regiao else "1,2,3")
 
     cfg = carregar_config()
     escopo = a.escopo or cfg.get("escopo", "saude")
@@ -236,23 +264,34 @@ def main():
     estado = ler_json(os.path.join(saida, "estado.json"), {})
     meta_ant = ler_json(os.path.join(saida, "meta.json"), {})
     inc = cfg.get("incremental", {})
-    ufs_run = [u.strip().upper() for u in a.uf.split(",")] if a.uf else UFS
-
-    modo = a.modo
-    if modo == "auto":
-        precisa_completo = (not estado.get("ultima_completa") or not estado.get("ultima_atualizacao")
-                            or "2" not in fases or not inc.get("ativo", True) or bool(a.uf)
-                            or (agora - datetime.fromisoformat(estado["ultima_completa"])).days >= inc.get("completo_a_cada_dias", 7)
-                            or any(not os.path.exists(arq_uf(saida, u)) for u in UFS))
-        modo = "completo" if precisa_completo else "incremental"
-    if modo == "incremental" and not estado.get("ultima_atualizacao"):
-        modo = "completo"
+    ufs_run = ufs_da_execucao(a)
+    regional = bool(a.regiao) and not a.uf
+    # cursor desta execucao: nacional (campos antigos de estado.json) ou da etapa regional (estado["etapas"][regiao])
+    chave = a.regiao.strip().upper() if regional else None
+    if regional:
+        cur = estado.setdefault("etapas", {}).setdefault(chave, {})
+        for k in ("ultima_completa", "ultima_atualizacao"):   # primeira etapa regional herda o cursor nacional
+            if not cur.get(k) and estado.get(k):
+                cur[k] = estado[k]
+    else:
+        cur = estado
 
     por_uf, extras, erros, st_inc = {}, {}, {}, {}
-    if modo == "completo":
-        ufs_tocadas = coleta_completa(a, cfg, cls, escopo, agora, agora_iso, saida, por_uf, extras, erros)
-    else:
-        ufs_tocadas, st_inc = coleta_incremental(a, cfg, cls, escopo, agora, agora_iso, saida, por_uf, extras, erros, estado)
+    ufs_tocadas, modo = [], "nenhum"
+    if not a.so_fase3:
+        modo = a.modo
+        if modo == "auto":
+            precisa_completo = (not cur.get("ultima_completa") or not cur.get("ultima_atualizacao")
+                                or "2" not in fases or not inc.get("ativo", True) or bool(a.uf)
+                                or (agora - datetime.fromisoformat(cur["ultima_completa"])).days >= inc.get("completo_a_cada_dias", 7)
+                                or any(not os.path.exists(arq_uf(saida, u)) for u in ufs_run))
+            modo = "completo" if precisa_completo else "incremental"
+        if modo == "incremental" and not cur.get("ultima_atualizacao"):
+            modo = "completo"
+        if modo == "completo":
+            ufs_tocadas = coleta_completa(a, cfg, cls, escopo, agora, agora_iso, saida, por_uf, extras, erros)
+        else:
+            ufs_tocadas, st_inc = coleta_incremental(a, cfg, cls, escopo, agora, agora_iso, saida, por_uf, extras, erros, cur)
 
     # UFs nao tocadas nesta rodada (ou com erro) continuam com o arquivo anterior
     for uf in UFS:
@@ -265,41 +304,62 @@ def main():
             continue
         gravar_json(arq_uf(saida, uf), {"uf": uf, "atualizado_em": agora_iso, "editais": listas[uf]})
 
-    # ---- fase 1: itens, documentos, historico
+    # ---- fase 1: itens, documentos, historico (na etapa regional, so as UFs da regiao)
     st1 = {}
-    enr = cfg.get("enriquecimento", {})
-    if "1" in fases and enr.get("ativo", True):
+    enr = dict(cfg.get("enriquecimento", {}))
+    if regional:
+        enr.update(cfg.get("enriquecimento_regiao", {}))
+    if "1" in fases and enr.get("ativo", True) and not a.so_fase3:
         orc = fase1_itens.Orcamento(enr.get("max_chamadas", 3000), enr.get("tempo_max_min", 60))
-        print("Fase 1: itens, documentos e historico", flush=True)
-        st1, mudou = fase1_itens.enriquecer(saida, listas, extras, enr, base_pncp, cls, min(a.pausa, enr.get("pausa", 0.25)), orc, agora_iso)
+        alvo = {uf: listas[uf] for uf in ufs_run} if regional else listas
+        print(f"Fase 1: itens, documentos e historico ({'regiao ' + chave if regional else 'todas as UFs'})", flush=True)
+        st1, mudou = fase1_itens.enriquecer(saida, alvo, extras, enr, base_pncp, cls, min(a.pausa, enr.get("pausa", 0.25)), orc, agora_iso)
         for uf in mudou:
             gravar_json(arq_uf(saida, uf), {"uf": uf, "atualizado_em": agora_iso, "editais": listas[uf]})
         print(f"[fase1] {st1}", flush=True)
 
     # ---- resumo, meta e estado (o painel ja funciona mesmo que a fase 3 falhe)
-    resumo = montar_resumo(listas, agora_iso)
-    gravar_json(os.path.join(saida, "resumo.json"), resumo)
     erros_uf = {k: v for k, v in erros.items() if k in UFS}
-    completa_ok = modo == "completo" and not erros and not a.uf and len(ufs_tocadas) == len(UFS)
-    if modo == "completo" and not erros_uf and not a.uf:
-        estado["ultima_completa"] = agora_iso
-    if not erros and len(ufs_tocadas) == len(UFS):   # cursor so avanca quando todas as UFs foram cobertas
-        estado["ultima_atualizacao"] = agora_iso
-    meta = {
-        "atualizado_em": agora_iso, "escopo": escopo, "modo": modo,
-        "fonte": "PNCP, API de Consulta (pncp.gov.br)",
-        "demo": a.base_url != BASE_CONSULTA,   # base diferente do PNCP = dados de teste, o painel avisa
-        "ufs_com_erro": erros_uf, "avisos": {k: v for k, v in erros.items() if k not in UFS},
-        "ultima_rodada_completa": agora_iso if completa_ok else meta_ant.get("ultima_rodada_completa"),
-        "ultima_completa": estado.get("ultima_completa"),
-        "incremental": st_inc or meta_ant.get("incremental"),
-        "fase1": st1 or meta_ant.get("fase1"),
-        "fase3": meta_ant.get("fase3"),
-    }
-    gravar_json(os.path.join(saida, "meta.json"), meta)
-    gravar_json(os.path.join(saida, "estado.json"), estado)
+    meta = dict(meta_ant) if (regional or a.so_fase3) else {}
+    if not a.so_fase3:
+        resumo = montar_resumo(listas, agora_iso)
+        gravar_json(os.path.join(saida, "resumo.json"), resumo)
+        cobriu = len(ufs_tocadas) == len(ufs_run) and not erros
+        if modo == "completo" and not erros_uf and not a.uf:
+            cur["ultima_completa"] = agora_iso
+        if cobriu:   # cursor so avanca quando todas as UFs da execucao foram cobertas
+            cur["ultima_atualizacao"] = agora_iso
+        avisos = {k: v for k, v in erros.items() if k not in UFS}
+        meta.update({
+            "atualizado_em": agora_iso, "escopo": escopo,
+            "fonte": "PNCP, API de Consulta (pncp.gov.br)",
+            "demo": a.base_url != BASE_CONSULTA,   # base diferente do PNCP = dados de teste, o painel avisa
+        })
+        if regional:
+            # preserva o que as outras regioes ja registraram e troca so o que e desta regiao
+            meta["modo"] = "etapas"
+            meta["ufs_com_erro"] = {k: v for k, v in (meta_ant.get("ufs_com_erro") or {}).items() if k not in ufs_run} | erros_uf
+            meta["avisos"] = {k: v for k, v in (meta_ant.get("avisos") or {}).items() if not k.startswith(f"{chave}:")} | {f"{chave}:{k}": v for k, v in avisos.items()}
+            etapas = meta.setdefault("etapas", {})
+            etapas[chave] = {"regiao": REGIOES[chave][0] if chave in REGIOES else chave, "em": agora_iso, "modo": modo,
+                             "ufs": ufs_run, "ufs_com_erro": sorted(erros_uf), "fase1": st1 or None,
+                             "incremental": st_inc or None, "completa_ok": bool(modo == "completo" and cobriu)}
+            meta["fase1"] = _somar([e.get("fase1") for e in etapas.values()])
+            meta["incremental"] = _somar([e.get("incremental") for e in etapas.values()])
+            meta["ultima_completa"] = min((c.get("ultima_completa") or "" for c in estado.get("etapas", {}).values()), default=None) or None
+        else:
+            meta.update({
+                "modo": modo, "ufs_com_erro": erros_uf, "avisos": avisos,
+                "ultima_rodada_completa": agora_iso if (modo == "completo" and not erros and not a.uf and len(ufs_tocadas) == len(UFS)) else meta_ant.get("ultima_rodada_completa"),
+                "ultima_completa": estado.get("ultima_completa"),
+                "incremental": st_inc or meta_ant.get("incremental"),
+                "fase1": st1 or meta_ant.get("fase1"),
+                "fase3": meta_ant.get("fase3"),
+            })
+        gravar_json(os.path.join(saida, "meta.json"), meta)
+        gravar_json(os.path.join(saida, "estado.json"), estado)
 
-    # ---- fase 3: contratos, precos, PCA
+    # ---- fase 3: contratos, precos, PCA (etapa nacional, usa os editais ja gravados)
     if "3" in fases:
         orgs = {}
         for uf, lista in listas.items():
@@ -307,8 +367,15 @@ def main():
                 if e.get("cnpj"):
                     orgs.setdefault(e["cnpj"], {"uf": uf, "ibge": e.get("ibge"), "mun": e.get("municipio"), "razao": e.get("orgao")})
         print("Fase 3: contratos, precos e PCA", flush=True)
-        meta["fase3"] = fase3_inteligencia.rodar_fase3(saida, a.base_url, base_pncp, cfg, cls, estado, agora, a.pausa, orgs)
-        meta["fase3"]["em"] = agora_iso
+        try:
+            meta["fase3"] = fase3_inteligencia.rodar_fase3(saida, a.base_url, base_pncp, cfg, cls, estado, agora, a.pausa, orgs)
+            meta["fase3"]["em"] = agora_iso
+        except Exception as e:   # falha da fase 3 nao apaga o que as outras etapas gravaram
+            meta["fase3"] = dict(meta.get("fase3") or {}, erro=f"{type(e).__name__}: {e}"[:300], em_erro=agora_iso)
+            print(f"[fase3] ERRO: {e}", file=sys.stderr, flush=True)
+            gravar_json(os.path.join(saida, "meta.json"), meta)
+            gravar_json(os.path.join(saida, "estado.json"), estado)
+            sys.exit(2)
         gravar_json(os.path.join(saida, "meta.json"), meta)
         gravar_json(os.path.join(saida, "estado.json"), estado)
 
@@ -316,6 +383,16 @@ def main():
         print(f"Concluido com erro em {len(erros_uf)} UF(s): {', '.join(erros_uf)}", file=sys.stderr)
         # Falha total (nenhuma UF coletada) derruba o job; falha parcial nao.
         sys.exit(2 if len(erros_uf) == len(ufs_run) else 0)
+
+
+def _somar(blocos):
+    """Soma os contadores numericos dos blocos de etapas (para o resumo geral de meta.json)."""
+    tot = {}
+    for b in blocos:
+        for k, v in (b or {}).items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                tot[k] = tot.get(k, 0) + v
+    return tot or None
 
 
 if __name__ == "__main__":
