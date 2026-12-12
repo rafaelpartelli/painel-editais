@@ -17,6 +17,22 @@ from pncp import (MODALIDADES, PORTAL, chave_item, estado_situacao, gravar_json,
                   mediana, norm, num, paginar, pegar)
 
 
+# Orcamento de tempo da subfase em curso (epoch). Sem limite quando fim for None.
+_PRAZO = {"fim": None}
+
+
+def _acabou():
+    return _PRAZO["fim"] is not None and time.time() > _PRAZO["fim"]
+
+
+def _dias(desde, ate):
+    """Dias (AAAAMMDD) de 'desde' a 'ate', inclusive. Janelas de um dia permitem parar e retomar."""
+    d, fim = datetime.strptime(desde, "%Y%m%d"), datetime.strptime(ate, "%Y%m%d")
+    while d <= fim:
+        yield d.strftime("%Y%m%d")
+        d += timedelta(days=1)
+
+
 def _ymd_menos(ymd, dias):
     return (datetime.strptime(ymd, "%Y%m%d") - timedelta(days=dias)).strftime("%Y%m%d")
 
@@ -31,8 +47,16 @@ def coletar_contratos(saida, base, cfg, cls, estado, agora, pausa, orgs):
     c = cfg["contratos"]
     ate = hoje_ymd(agora)
     desde = _ymd_menos(estado["contratos_ate"], 1) if estado.get("contratos_ate") else hoje_ymd(agora, -c["janela_inicial_dias"])
-    brutos, _ = paginar(base, "/contratos/atualizacao", {"dataInicial": desde, "dataFinal": ate}, c["tam_pagina"], pausa,
-                        c["max_paginas"], rotulo="contratos")
+    brutos, ate_ok = [], None
+    for d in _dias(desde, ate):
+        if ate_ok and _acabou():   # sempre conclui ao menos um dia; o resto fica para a proxima rodada
+            print(f"  [contratos] orcamento de tempo esgotado em {ate_ok}; retoma na proxima rodada", flush=True)
+            break
+        lote, _ = paginar(base, "/contratos/atualizacao", {"dataInicial": d, "dataFinal": d}, c["tam_pagina"], pausa,
+                          c["max_paginas"], rotulo=f"contratos {d}")
+        brutos.extend(lote)
+        ate_ok = d
+    ate = ate_ok or ate
     novos = {}
     for b in brutos:
         org, uni, uf = _local(b)
@@ -78,7 +102,8 @@ def coletar_contratos(saida, base, cfg, cls, estado, agora, pausa, orgs):
         total += len(vivos)
     estado["ufs_contratos"] = sorted({u for u in estado.get("ufs_contratos", [])} | set(novos))
     estado["contratos_ate"] = ate
-    return {"lidos": len(brutos), "saude_novos": sum(len(v) for v in novos.values()), "vigentes": total}
+    return {"lidos": len(brutos), "saude_novos": sum(len(v) for v in novos.values()), "vigentes": total,
+            "coletado_ate": ate, "completo": ate >= hoje_ymd(agora)}
 
 
 # ------------------------------------------------------------------ precos
@@ -89,42 +114,62 @@ def _enfileirar_compras(base, cfg, cls, estado, agora, pausa):
     fila = estado.setdefault("precos_fila", [])
     ja = {f["id"] for f in fila}
     erros = 0
-    for cod in MODALIDADES:
-        try:
-            lote, _ = paginar(base, "/contratacoes/atualizacao",
-                              {"dataInicial": desde, "dataFinal": ate, "codigoModalidadeContratacao": cod}, 50, pausa,
-                              max_paginas=300, rotulo=f"precos mod {cod}")
-        except RuntimeError:
-            erros += 1
-            continue
-        for b in lote:
-            org, uni, uf = _local(b)
-            hom = num(b.get("valorTotalHomologado"))
-            if not uf or not hom or hom <= 0 or estado_situacao(b.get("situacaoCompraNome")) == "fora":
+    ate_ok = None
+    for d in _dias(desde, ate):
+        if ate_ok and _acabou():
+            print(f"  [precos] orcamento de tempo esgotado em {ate_ok}; retoma na proxima rodada", flush=True)
+            break
+        erros_dia = 0
+        lote_dia = []
+        for cod in MODALIDADES:
+            try:
+                lote, _ = paginar(base, "/contratacoes/atualizacao",
+                                  {"dataInicial": d, "dataFinal": d, "codigoModalidadeContratacao": cod}, 50, pausa,
+                                  max_paginas=300, rotulo=f"precos {d} mod {cod}")
+            except RuntimeError:
+                erros_dia += 1
                 continue
-            razao = org.get("razaoSocial") or ""
-            if not cls.categorias(b.get("objetoCompra"), f"{razao} {uni.get('nomeUnidade') or ''}"):
-                continue
-            cid = b.get("numeroControlePNCP") or f"{org.get('cnpj')}-{b.get('anoCompra')}-{b.get('sequencialCompra')}"
-            if cid in ja:
-                continue
-            ja.add(cid)
-            fila.append({"id": cid, "cnpj": org.get("cnpj"), "ano": b.get("anoCompra"), "seq": b.get("sequencialCompra"),
-                         "uf": uf, "mun": uni.get("municipioNome"), "orgao": razao[:70], "hom": hom,
-                         "dt": (b.get("dataAtualizacaoGlobal") or b.get("dataPublicacaoPncp") or "")[:10]})
-    if not erros:
-        estado["precos_ate"] = ate
+            lote_dia.extend(lote)
+        erros += erros_dia
+        if erros_dia:    # dia com falha: nao avanca alem do ultimo dia completo
+            break
+        ate_ok = d
+        _enfileirar_lote(lote_dia, cls, fila, ja)
+    if ate_ok:
+        estado["precos_ate"] = ate_ok
     del fila[:-3000]    # limite da fila
     return erros
 
 
+def _enfileirar_lote(lote, cls, fila, ja):
+    for b in lote:
+        org, uni, uf = _local(b)
+        hom = num(b.get("valorTotalHomologado"))
+        if not uf or not hom or hom <= 0 or estado_situacao(b.get("situacaoCompraNome")) == "fora":
+            continue
+        razao = org.get("razaoSocial") or ""
+        if not cls.categorias(b.get("objetoCompra"), f"{razao} {uni.get('nomeUnidade') or ''}"):
+            continue
+        cid = b.get("numeroControlePNCP") or f"{org.get('cnpj')}-{b.get('anoCompra')}-{b.get('sequencialCompra')}"
+        if cid in ja:
+            continue
+        ja.add(cid)
+        fila.append({"id": cid, "cnpj": org.get("cnpj"), "ano": b.get("anoCompra"), "seq": b.get("sequencialCompra"),
+                     "uf": uf, "mun": uni.get("municipioNome"), "orgao": razao[:70], "hom": hom,
+                     "dt": (b.get("dataAtualizacaoGlobal") or b.get("dataPublicacaoPncp") or "")[:10]})
+
+
 def coletar_precos(saida, base, base_pncp, cfg, cls, estado, agora, pausa):
     p = cfg["precos"]
+    fim_total = _PRAZO["fim"]
+    if fim_total is not None:   # metade do tempo para listar as compras, metade para ler itens e resultados
+        _PRAZO["fim"] = time.time() + max(0, fim_total - time.time()) * 0.5
     erros = _enfileirar_compras(base, cfg, cls, estado, agora, pausa)
+    _PRAZO["fim"] = fim_total
     fila = estado["precos_fila"]
     lotes = {}
     chamadas, compras_ok, itens_ok = 0, 0, 0
-    while fila and compras_ok < p["max_compras"] and chamadas < p["max_chamadas"]:
+    while fila and compras_ok < p["max_compras"] and chamadas < p["max_chamadas"] and not _acabou():
         c = fila.pop(0)
         raiz = f"{base_pncp}/orgaos/{c['cnpj']}/compras/{c['ano']}/{c['seq']}"
         try:
@@ -187,6 +232,9 @@ def coletar_pca(saida, base, base_pncp, cfg, cls, estado, agora, pausa, orgs):
     saida_uf = {}
     lidos = 0
     for cnpj in ordem:
+        if lidos and _acabou():
+            print("  [pca] orcamento de tempo esgotado; retoma na proxima rodada", flush=True)
+            break
         org = orgs[cnpj]
         try:
             planos, _ = paginar(base, "/pca/atualizacao", {"dataInicio": f"{ano}0101", "dataFim": hoje, "cnpj": cnpj},
@@ -232,17 +280,36 @@ def coletar_pca(saida, base, base_pncp, cfg, cls, estado, agora, pausa, orgs):
     return {"orgaos_consultados": len(ordem), "planos_lidos": lidos, "planos_saude": sum(len(v) for v in saida_uf.values())}
 
 
-def rodar_fase3(saida, base, base_pncp, cfg, cls, estado, agora, pausa, orgs, ativas=("contratos", "precos", "pca")):
+def rodar_fase3(saida, base, base_pncp, cfg, cls, estado, agora, pausa, orgs, ativas=("contratos", "precos", "pca"),
+                limite_s=None, salvar=None):
+    """limite_s: tempo total (segundos) da fase 3, repartido entre as subfases; o que uma nao usa passa para a seguinte.
+    salvar: funcao chamada ao fim de cada subfase para gravar o cursor (estado.json), de modo que um corte
+    posterior (prazo, queda, reinicio) nao perca o que ja foi coletado."""
     out = {}
-    for nome, fn in (("contratos", lambda: coletar_contratos(saida, base, cfg, cls, estado, agora, pausa, orgs)),
-                     ("precos", lambda: coletar_precos(saida, base, base_pncp, cfg, cls, estado, agora, pausa)),
-                     ("pca", lambda: coletar_pca(saida, base, base_pncp, cfg, cls, estado, agora, pausa, orgs))):
+    inicio = time.time()
+    fim_geral = inicio + limite_s if limite_s else None
+    etapas = [("contratos", 0.35, lambda: coletar_contratos(saida, base, cfg, cls, estado, agora, pausa, orgs)),
+              ("precos", 0.65, lambda: coletar_precos(saida, base, base_pncp, cfg, cls, estado, agora, pausa)),
+              ("pca", 1.0, lambda: coletar_pca(saida, base, base_pncp, cfg, cls, estado, agora, pausa, orgs))]
+    for nome, fracao, fn in etapas:
         if nome not in ativas or not cfg.get(nome, {}).get("ativo", True):
             continue
+        # cada subfase recebe a fracao do que resta do tempo total
+        if fim_geral is None:
+            _PRAZO["fim"] = None
+        elif nome == "pca":
+            _PRAZO["fim"] = max(time.time() + 5.0, fim_geral)
+        else:
+            _PRAZO["fim"] = time.time() + max(5.0, (fim_geral - time.time()) * fracao)
+        t0 = time.time()
         try:
             out[nome] = fn()
+            out[nome]["duracao_s"] = round(time.time() - t0)
             print(f"[fase3 {nome}] {out[nome]}", flush=True)
         except Exception as e:  # uma subfase com erro nao derruba as demais
             out[nome] = {"erro": str(e)[:300]}
             print(f"[fase3 {nome}] ERRO: {e}", flush=True)
+        if salvar:
+            salvar()
+    _PRAZO["fim"] = None
     return out

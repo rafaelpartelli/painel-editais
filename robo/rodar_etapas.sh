@@ -49,7 +49,9 @@ for e in "${ETAPAS[@]}"; do
   echo "=== etapa $e: $(date '+%d/%m %H:%M:%S'), tempo disponível ${parte} min (prazo $PRAZO) ==="
   t0=$(date +%s)
   if [ "$e" = "FASE3" ]; then
-    timeout "$((parte + 2))m" python3 robo/coletar_editais.py --so-fase3 || falhas+=("$e")
+    # a fase 3 recebe o orçamento de tempo (menos margem) e grava o ponto de retomada a cada subetapa
+    ft=$(( parte - 3 )); [ "$ft" -lt 3 ] && ft=3
+    timeout "$((parte + 2))m" python3 robo/coletar_editais.py --so-fase3 --tempo-fase3-min "$ft" || falhas+=("$e")
   else
     coleta=$(( parte * 7 / 10 )); [ "$coleta" -gt 75 ] && coleta=75; [ "$coleta" -lt 5 ] && coleta=5
     itens=$(( parte * 2 / 10 ));  [ "$itens"  -gt 20 ] && itens=20;  [ "$itens"  -lt 3 ] && itens=3

@@ -240,6 +240,7 @@ def main():
     ap.add_argument("--fases", default=None, help="fases ativas: 1 (itens), 2 (incremental), 3 (contratos, precos, PCA). "
                     "Padrao: 1,2,3; com --regiao, 1,2; com --so-fase3, 3")
     ap.add_argument("--tempo-fase1-min", type=float, help="limite de tempo da fase 1 nesta execucao (padrao: config.json)")
+    ap.add_argument("--tempo-fase3-min", type=float, help="limite de tempo da fase 3 (repartido entre contratos, precos e PCA)")
     ap.add_argument("--regiao", help="etapa regional: N, NE, CO, SE e/ou S (lista separada por virgula)")
     ap.add_argument("--so-fase3", action="store_true", help="etapa nacional: so contratos, precos e PCA, sem coletar editais")
     a = ap.parse_args()
@@ -372,7 +373,10 @@ def main():
                     orgs.setdefault(e["cnpj"], {"uf": uf, "ibge": e.get("ibge"), "mun": e.get("municipio"), "razao": e.get("orgao")})
         print("Fase 3: contratos, precos e PCA", flush=True)
         try:
-            meta["fase3"] = fase3_inteligencia.rodar_fase3(saida, a.base_url, base_pncp, cfg, cls, estado, agora, a.pausa, orgs)
+            meta["fase3"] = fase3_inteligencia.rodar_fase3(
+                saida, a.base_url, base_pncp, cfg, cls, estado, agora, a.pausa, orgs,
+                limite_s=a.tempo_fase3_min * 60 if a.tempo_fase3_min else None,
+                salvar=lambda: gravar_json(os.path.join(saida, "estado.json"), estado))
             meta["fase3"]["em"] = agora_iso
             meta["fase3"]["duracao_s"] = round(time.time() - t0)
         except Exception as e:   # falha da fase 3 nao apaga o que as outras etapas gravaram
