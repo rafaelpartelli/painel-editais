@@ -239,6 +239,7 @@ def main():
     ap.add_argument("--modo", choices=["auto", "completo", "incremental"], default="auto")
     ap.add_argument("--fases", default=None, help="fases ativas: 1 (itens), 2 (incremental), 3 (contratos, precos, PCA). "
                     "Padrao: 1,2,3; com --regiao, 1,2; com --so-fase3, 3")
+    ap.add_argument("--tempo-fase1-min", type=float, help="limite de tempo da fase 1 nesta execucao (padrao: config.json)")
     ap.add_argument("--regiao", help="etapa regional: N, NE, CO, SE e/ou S (lista separada por virgula)")
     ap.add_argument("--so-fase3", action="store_true", help="etapa nacional: so contratos, precos e PCA, sem coletar editais")
     a = ap.parse_args()
@@ -257,6 +258,7 @@ def main():
     base_pncp = a.pncp_url or (BASE_PNCP if a.base_url == BASE_CONSULTA else a.base_url.replace("/consulta/", "/pncp/"))
     fases = {f.strip() for f in a.fases.split(",")}
     cls = Classificador(cfg)
+    t0 = time.time()
     agora = datetime.now(FUSO)
     agora_iso = agora.isoformat(timespec="seconds")
     saida = a.saida
@@ -309,6 +311,8 @@ def main():
     enr = dict(cfg.get("enriquecimento", {}))
     if regional:
         enr.update(cfg.get("enriquecimento_regiao", {}))
+    if a.tempo_fase1_min is not None:
+        enr["tempo_max_min"] = a.tempo_fase1_min
     if "1" in fases and enr.get("ativo", True) and not a.so_fase3:
         orc = fase1_itens.Orcamento(enr.get("max_chamadas", 3000), enr.get("tempo_max_min", 60))
         alvo = {uf: listas[uf] for uf in ufs_run} if regional else listas
@@ -343,7 +347,7 @@ def main():
             etapas = meta.setdefault("etapas", {})
             etapas[chave] = {"regiao": REGIOES[chave][0] if chave in REGIOES else chave, "em": agora_iso, "modo": modo,
                              "ufs": ufs_run, "ufs_com_erro": sorted(erros_uf), "fase1": st1 or None,
-                             "incremental": st_inc or None, "completa_ok": bool(modo == "completo" and cobriu)}
+                             "incremental": st_inc or None, "duracao_s": round(time.time() - t0), "completa_ok": bool(modo == "completo" and cobriu)}
             meta["fase1"] = _somar([e.get("fase1") for e in etapas.values()])
             meta["incremental"] = _somar([e.get("incremental") for e in etapas.values()])
             meta["ultima_completa"] = min((c.get("ultima_completa") or "" for c in estado.get("etapas", {}).values()), default=None) or None
@@ -370,6 +374,7 @@ def main():
         try:
             meta["fase3"] = fase3_inteligencia.rodar_fase3(saida, a.base_url, base_pncp, cfg, cls, estado, agora, a.pausa, orgs)
             meta["fase3"]["em"] = agora_iso
+            meta["fase3"]["duracao_s"] = round(time.time() - t0)
         except Exception as e:   # falha da fase 3 nao apaga o que as outras etapas gravaram
             meta["fase3"] = dict(meta.get("fase3") or {}, erro=f"{type(e).__name__}: {e}"[:300], em_erro=agora_iso)
             print(f"[fase3] ERRO: {e}", file=sys.stderr, flush=True)
